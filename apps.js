@@ -1,3 +1,4 @@
+alert("app.js loaded")
 // ====== CONFIG ======
 const API_URL = "https://script.google.com/macros/s/AKfycbxrzkwHTBzLen7SmiKQmZf6uPch00Q7tP5dJlp7BhZG-rncDMYhv57XspKK6Vf7kTK5/exec"; // <- wklej URL z Deploy
 
@@ -406,3 +407,4 @@ function renderLeader(data) {
   unknownCount.textContent = "—";
   dupCount.textContent = "—";
 }
+
