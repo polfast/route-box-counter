@@ -1,5 +1,5 @@
 // ====== CONFIG ======
-const API_URL = "https://script.google.com/macros/s/AKfycbxrzkwHTBzLen7SmiKQmZf6uPch00Q7tP5dJlp7BhZG-rncDMYhv57XspKK6Vf7kTK5/exec"; // <- wklej URL z Deploy
+const API_URL = "https://script.google.com/macros/s/AKfycbxfFbYtQeIwv995rxc8JJjUBxYdAu9BKIHqAjfglUg-pXoz7Bn3kJXvqbwO7KAj4o0P/exec";
 
 // ====== DOM ======
 const el = (id) => document.getElementById(id);
@@ -33,7 +33,8 @@ const scanMsg = el("scanMsg");
 const shiftId = el("shiftId");
 const btnRefresh = el("btnRefresh");
 const btnReset = el("btnReset");
-const routesTableBody = el("routesTable").querySelector("tbody");
+// safer (won't crash if table missing)
+const routesTableBody = document.querySelector("#routesTable tbody");
 const unknownCount = el("unknownCount");
 const dupCount = el("dupCount");
 const leaderMsg = el("leaderMsg");
@@ -80,9 +81,10 @@ function setMsg(node, text, isErr=false) {
 }
 
 function beep(ok=true) {
-  // WebAudio beep (works after user gesture)
   try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx();
     const o = ctx.createOscillator();
     const g = ctx.createGain();
     o.type = "sine";
@@ -119,20 +121,14 @@ async function apiBootstrap(pin) {
 }
 
 async function apiScan(pin, gb) {
-  const r = await fetch(API_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action: "scan", pin, gb })
-  });
+  const url = `${API_URL}?action=scan&pin=${encodeURIComponent(pin)}&gb=${encodeURIComponent(gb)}`;
+  const r = await fetch(url, { method: "GET" });
   return r.json();
 }
 
 async function apiReset(pin, shiftId) {
-  const r = await fetch(API_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action: "reset", pin, shiftId })
-  });
+  const url = `${API_URL}?action=reset&pin=${encodeURIComponent(pin)}&shiftId=${encodeURIComponent(shiftId)}`;
+  const r = await fetch(url, { method: "GET" });
   return r.json();
 }
 
@@ -153,7 +149,6 @@ btnLogin.addEventListener("click", async () => {
     SESSION.counters = data.counters || {};
     SESSION.masterLoaded = !!data.master;
 
-    // Store minimal session locally
     localStorage.setItem("rbc_pin", pin);
 
     if (SESSION.role === "LEADER") {
@@ -208,6 +203,7 @@ btnStartScan.addEventListener("click", async () => {
   try {
     await startScan();
   } catch (e) {
+    console.error(e);
     setMsg(scanMsg, "Camera start failed. Check Safari permissions.", true);
   }
 });
@@ -226,12 +222,15 @@ async function startScan() {
   scanner = new window.ZXing.BrowserMultiFormatReader();
   scanning = true;
 
-  // iOS: ask for back camera if possible
+  // Allow more formats (labels usually have multiple codes)
   const hints = new Map();
   hints.set(window.ZXing.DecodeHintType.POSSIBLE_FORMATS, [
     window.ZXing.BarcodeFormat.CODE_128,
+    window.ZXing.BarcodeFormat.CODE_39,
     window.ZXing.BarcodeFormat.EAN_13,
-    window.ZXing.BarcodeFormat.EAN_8
+    window.ZXing.BarcodeFormat.EAN_8,
+    window.ZXing.BarcodeFormat.DATA_MATRIX,
+    window.ZXing.BarcodeFormat.QR_CODE
   ]);
 
   // Use decodeFromVideoDevice: null picks default camera
@@ -239,16 +238,22 @@ async function startScan() {
     if (!scanning) return;
 
     if (result) {
-      const text = (result.getText ? result.getText() : String(result)) || "";
-      // Basic filter: only GB… (you can loosen later)
-      if (!text.startsWith("GB")) return;
+      const raw = (result.getText ? result.getText() : String(result)) || "";
+      const cleaned = raw.replace(/\s+/g, "").trim();
+
+      // Extract GB from anywhere in the decoded string
+      const m = cleaned.match(/GB\d{6,}/i);
+      if (!m) return;
+
+      const gb = m[0].toUpperCase();
 
       // Temporarily pause to avoid double reads
       scanning = false;
 
-      await handleScan(text);
-      // resume after short delay
-      setTimeout(() => { scanning = true; }, 450);
+      await handleScan(gb);
+
+      // Resume after short delay
+      setTimeout(() => { scanning = true; }, 300);
     }
   }, hints);
 }
@@ -324,9 +329,6 @@ function renderRouteProgress(route) {
 
   const p = pct(count, target);
   barFill.style.width = `${Math.max(0, Math.min(100, p))}%`;
-
-  // Change bar color via simple thresholds (using border colors only)
-  // (kept minimal; can be improved later)
 }
 
 // ====== Leader view ======
@@ -374,14 +376,13 @@ async function leaderRefresh() {
 
 function renderLeader(data) {
   shiftId.textContent = data.shiftId || "—";
+  if (!routesTableBody) return;
 
-  // Build table
   routesTableBody.innerHTML = "";
 
   const routes = data.routes || {};
   const counters = data.counters || {};
 
-  // sort routes
   const routeKeys = Object.keys(routes).sort((a,b) => a.localeCompare(b, undefined, {numeric:true}));
 
   for (const r of routeKeys) {
@@ -401,8 +402,6 @@ function renderLeader(data) {
     routesTableBody.appendChild(tr);
   }
 
-  // UNKNOWN/DUP counts: on MVP we don’t compute from sheet (fast path).
-  // Later we’ll add a lightweight endpoint to return counts from last shift.
   unknownCount.textContent = "—";
   dupCount.textContent = "—";
 }
